@@ -38,7 +38,6 @@ static void *clean_blob;
 static size_t clean_blob_len;
 static struct policydb *clean_policydb;
 static unsigned int clean_types;
-static unsigned long clean_bytes;
 
 static int av_hook_mode;
 static bool av_hook_active;
@@ -438,7 +437,10 @@ static int sid2ctx_ret(struct kretprobe_instance *ri, struct pt_regs *regs)
         return 0;
 
     /* 干净策略里没有这个 type（如 ksu），对 App 隐藏。
-     * 只覆盖返回值，不释放内核字符串（避免调用方二次释放）。 */
+     * 释放内核字符串并置 NULL：调用方若在错误路径 kfree 也是 kfree(NULL)。 */
+    kfree(ctx);
+    *d->ctx = NULL;
+    *d->len = 0;
     regs->regs[0] = (unsigned long)(-22); /* -EINVAL */
     return 0;
 }
@@ -483,7 +485,6 @@ static int readpol_entry(struct kretprobe_instance *ri, struct pt_regs *regs)
 static int readpol_ret(struct kretprobe_instance *ri, struct pt_regs *regs)
 {
     struct readpol_data *d = (struct readpol_data *)ri->data;
-    size_t n;
 
     if ((long)regs->regs[0] != 0 || !clean_blob || is_exempt_process())
         return 0;
@@ -639,7 +640,6 @@ void ksu_selinux_hide_init(void)
     clean_blob_len = len;
     clean_policydb = p;
     clean_types = p->p_types.nprim;
-    clean_bytes = clean_blob_len;
 
     g_hashtab_search = ksu54_lookup_sym("hashtab_search");
     if (!g_hashtab_search)
