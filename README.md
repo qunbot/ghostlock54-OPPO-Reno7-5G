@@ -34,6 +34,32 @@ KernelSU 加载不再经过 shell 脚本：默认模式提权成功后，子进�
 `-s` 模式下不加载 KernelSU；需要加载时直接以默认模式运行 ghostlock54 即可，
 程序内部用 `runtime_text + 固定偏移` 算出 kln，不需要查 `/proc/kallsyms`。
 
+SELinux 修改隐藏（5.4 移植）
+
+KernelSU Manager 的"隐藏 SELinux 修改"在官方实现里依赖 5.6+ 的 `selinux_policy` 指针替换，
+本内核（5.4）没有该结构，因此在 `kernelsu/src/kernel/feature/selinux_hide54.c` 里单独实现：
+
+1. 模块 init（`apply_kernelsu_rules()` 之前）用 `security_read_policy()` 序列化当前策略，
+   再用 `policydb_read()` 解析成一份独立的"干净"策略快照
+2. **AV 重定向**：kprobe 挂在 `context_struct_compute_av`，App（uid>=10000）的权限计算改用干净策略；
+   若上下文里的 type/tclass 超出干净策略范围（KSU 新增的 ksu 类型），自动退回 live 策略
+3. **伪造状态页**：kretprobe 挂在 `selinux_kernel_status_page`，返回固定 sequence/policyload 的假页，
+   隐藏策略重载痕迹
+4. **上下文查询拦截**：kretprobe 挂在 `security_context_to_sid`，干净策略里不存在的 type 返回 `-EINVAL`
+5. **sid 反向查询拦截**：kretprobe 挂在 `security_sid_to_context`，映射到 ksu 类型的 sid 返回 `-EINVAL`
+6. **策略文件隐藏**：kretprobe 挂在 `security_read_policy`，读取 `/sys/fs/selinux/policy` 时返回干净快照
+7. **selinuxfs 写入拦截**：kprobe `sel_write_context`/`sel_write_access`（CFI 后缀名），
+   仅当请求里出现干净策略没有的 type 时对 App 返回 `-EACCES`
+8. App 的 `setprocattr` 由系统策略直接拒绝（无权限），不需要额外 hook
+9. root / ksud / Manager 自身豁免
+
+调试接口：
+
+```sh
+cat /proc/ksu54_hideinfo        # state/types/bytes/av/sp/cx/hits/skips/rej
+echo av=2 > /proc/ksu54_hidectl # 1=计数 2=重定向 0=关闭
+```
+
 防内核崩溃提示
 
 由于漏洞利用后必须保持主进程存活以防内核悬挂指针引发崩溃（Kernel Panic），默认模式下父进程会 daemonize 并原地挂起保活（不承载交互 shell）；`-s` 模式下父进程等待 root shell 退出后正常结束。如果想彻底清理状态，直接按电源键重启手机即可。
