@@ -374,6 +374,17 @@ int main(int argc, char **argv) {
       if (!load_failed) {
           if (WIFEXITED(cstatus) && WEXITSTATUS(cstatus) == 0) {
               pr_success("[KSU] done. Now open KernelSU Manager (me.weishu.kernelsu) and grant root to your apps.\n");
+              /* 通过 su（ksu 域）拉起 Manager：直接 am start 会被 SELinux 拒 */
+              pid_t lp = fork();
+              if (lp == 0) {
+                  execlp("su", "su", "-c",
+                         "am start -S -n me.weishu.kernelsu/me.weishu.kernelsu.ui.MainActivity",
+                         (char *)NULL);
+                  execl("/system/bin/su", "su", "-c",
+                        "am start -S -n me.weishu.kernelsu/me.weishu.kernelsu.ui.MainActivity",
+                        (char *)NULL);
+                  _exit(127);
+              }
           } else {
               pr_warning("[KSU] failed (status=0x%x)\n", cstatus);
           }
