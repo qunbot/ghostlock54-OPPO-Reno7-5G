@@ -22,17 +22,12 @@ GhostLock54 for OPPO Reno7 5G
 
 KernelSU 加载不再经过 shell 脚本：默认模式提权成功后，子进程直接用
 `finit_module` 系统调用加载模块（`kln` 由 `runtime_text + 0x368354` 算出），
-完成后自动打开 KernelSU Manager（`--no-open` 可关闭；从 adb shell 启动时有效，从 App 内启动可能无权限执行 am）。
+完成后提示手动打开 KernelSU Manager。
 
 两种使用模式：
 
-· **默认**：加载 KernelSU（late-load kernelsu.ko），完成后自动打开 Manager，root shell 由 KernelSU 提供（u:r:ksu:s0）；
+· **默认**：加载 KernelSU（late-load kernelsu.ko），完成后提示手动打开 Manager，root shell 由 KernelSU 提供（u:r:ksu:s0）；
 · **`-s/--shell`**：只拿 root shell，**不加载 KernelSU**，适合临时执行一次 root 命令。
-
-额外开关：
-
-· **`--permissive`**：给模块传 `permissive=1`，加载后**保持 SELinux permissive**（默认会恢复 enforcing）；
-· **`--no-open`**：加载后**不自动打开** KernelSU Manager（自动打开由父进程执行 `am start`，需要调用者具备 shell/root 上下文）。
 
 说明：`-s` 模式下终端里会直接出现 `#` 提示符（context `u:r:kernel:s0`，SELinux permissive）；退出 shell 后 root 即消失（无持久 root）。
 
@@ -137,7 +132,7 @@ adb shell -t /data/local/tmp/ghostlock54 -h
 ```
 
 · `-s/--shell`：程序跑完后，终端会直接变成 # 提示符（uid=0，全 cap，context u:r:shell:s0），可以直接执行 id / getenforce / cat /proc/self/attr/current；**不加载 KernelSU**，exit 后 root 消失。
-· 默认：不弹 #。exploit 拿到内核任意写、把 cred 换成 init_cred、切 permissive，然后直接 finit_module 加载模块（默认 /data/local/tmp/kernelsu.ko），完成后自动打开 KernelSU Manager（--no-open 可关闭）；之后用 Manager 授权 app，在 app 终端里 su 拿 u:r:ksu:s0 的 root shell。
+· 默认：不弹 #。exploit 拿到内核任意写、把 cred 换成 init_cred、切 permissive，然后直接 finit_module 加载模块（默认 /data/local/tmp/kernelsu.ko），完成后提示手动打开 KernelSU Manager；之后用 Manager 授权 app，在 app 终端里 su 拿 u:r:ksu:s0 的 root shell。
 
 程序输出示例（child 阶段）：
 
@@ -262,7 +257,7 @@ KernelSU 集成
 流程：
 
 1. 运行 ghostlock54（可加 -m/--module 指定其它 ko 路径；-s/--shell 只开 root shell 不加载 KSU；-h/--help 查看帮助）
-2. exploit 提权成功后直接 finit_module 加载模块（kln 由 runtime_text 算出），完成后自动打开 KernelSU Manager（--no-open 可关闭）
+2. exploit 提权成功后直接 finit_module 加载模块（kln 由 runtime_text 算出），完成后提示手动打开 KernelSU Manager
 3. 在 Manager 里给需要的 app 授权；之后任意已授权 app 的终端里 su 即可得到 u:r:ksu:s0 的 root shell
 
 模块是 runtime 加载（late-load），不修改 boot.img / 任何分区；重启后重新跑一次 ghostlock54 即可。
