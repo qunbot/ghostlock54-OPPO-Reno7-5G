@@ -109,6 +109,8 @@ extern int g_leak_only;
 extern int g_shell_mode;
 extern int g_force_release;
 extern int g_permissive_only;
+extern int g_module_permissive;  /* --permissive: pass permissive=1 */
+extern int g_no_open;            /* --no-open: skip Manager launch */
 extern char g_shell_path[256];
 
 /* ---------------- prototypes ---------------- */

@@ -3,6 +3,9 @@
 /* main.c - 参数解析与 exploit 流程编排 */
 
 
+int g_module_permissive = 0;
+int g_no_open = 0;
+
 void usage(const char *prog) {
   fprintf(stderr,
           "Usage: %s [OPTIONS]\n"
@@ -15,6 +18,8 @@ void usage(const char *prog) {
           "  -s, --shell [PROGRAM]  Root shell only (default /system/bin/sh)\n"
           "  -f, --force         Overwrite existing released files\n"
           "  -p, --permissive-only  Only set SELinux permissive (no KSU, no shell)\n"
+          "  --permissive        Pass permissive=1 to the module (keep SELinux permissive after load)\n"
+          "  --no-open           Do not open KernelSU Manager after loading\n"
           "  --leak-only         Only run the KASLR/leak verification (no writes)\n"
           "  --leak-y-only       Only verify the Y task leak (no exploitation)\n",
           prog);
@@ -58,6 +63,10 @@ int main(int argc, char **argv) {
       g_force_release = 1;
     } else if (strcmp(argv[i], "-p") == 0 || strcmp(argv[i], "--permissive-only") == 0) {
       g_permissive_only = 1;
+    } else if (strcmp(argv[i], "--permissive") == 0) {
+      g_module_permissive = 1;
+    } else if (strcmp(argv[i], "--no-open") == 0) {
+      g_no_open = 1;
     } else if (strcmp(argv[i], "--leak-only") == 0) {
       g_leak_only = 1;
     } else if (strcmp(argv[i], "--leak-y-only") == 0) {
@@ -87,9 +96,14 @@ int main(int argc, char **argv) {
     pr_info("note: -m/--module is ignored with --shell/--permissive-only/"
             "--leak-only/--leak-y-only\n");
   }
+  /* --permissive/--no-open 只对默认模式有意义（其他模式不加载模块） */
+  if ((g_module_permissive || g_no_open) && mode_count > 0) {
+    pr_info("note: --permissive/--no-open are ignored with --shell/--permissive-only/"
+            "--leak-only/--leak-y-only (module not loaded)\n");
+  }
   /* -f 只对默认模式（会释放文件）有意义 */
   if (g_force_release && mode_count > 0) {
-    pr_warning("-f/--force has no effect with --shell/--permissive-only/--leak-only/--leak-y-only\n");
+    pr_warning("-f/--force cannot be used with --shell/--permissive-only/--leak-only/--leak-y-only\n");
     usage(argv[0]);
     return 2;
   }
@@ -273,9 +287,10 @@ int main(int argc, char **argv) {
       if (mfd < 0) {
         pr_warning("[KSU] cannot open %s: %s\n", g_module_path, strerror(errno));
       } else {
-        char mparams[64];
-        snprintf(mparams, sizeof(mparams), "kln=0x%llx level=3",
-                 (unsigned long long)(runtime_text + OFF_KALLSYMS_LOOKUP_NAME));
+        char mparams[96];
+        snprintf(mparams, sizeof(mparams), "kln=0x%llx level=3%s",
+                 (unsigned long long)(runtime_text + OFF_KALLSYMS_LOOKUP_NAME),
+                 g_module_permissive ? " permissive=1" : "");
         long frc = syscall(__NR_finit_module, mfd, mparams, 0);
         int ferr = errno;
         close(mfd);
@@ -373,17 +388,42 @@ int main(int argc, char **argv) {
       }
       if (!load_failed) {
           if (WIFEXITED(cstatus) && WEXITSTATUS(cstatus) == 0) {
-              pr_success("[KSU] done. Now open KernelSU Manager (me.weishu.kernelsu) and grant root to your apps.\n");
-              /* 通过 su（ksu 域）拉起 Manager：直接 am start 会被 SELinux 拒 */
-              pid_t lp = fork();
-              if (lp == 0) {
-                  execlp("su", "su", "-c",
-                         "am start -S -n me.weishu.kernelsu/me.weishu.kernelsu.ui.MainActivity",
-                         (char *)NULL);
-                  execl("/system/bin/su", "su", "-c",
-                        "am start -S -n me.weishu.kernelsu/me.weishu.kernelsu.ui.MainActivity",
-                        (char *)NULL);
-                  _exit(127);
+              if (g_no_open)
+                  pr_success("[KSU] done. Open KernelSU Manager (me.weishu.kernelsu) to grant root.\n");
+              else
+                  pr_success("[KSU] done. Opening KernelSU Manager (me.weishu.kernelsu)...\n");
+              /* 父进程保持调用者上下文（adb shell = u:r:shell:s0），直接拉起 Manager。
+               * App 上下文（Termux）可能无权执行 am，此时静默失败。 */
+              if (!g_no_open) {
+                  /* 父进程保持调用者上下文（adb shell = u:r:shell:s0），
+                   * 直接 exec /system/bin/am 拉起 Manager。 */
+                  int pfd[2];
+                  if (pipe(pfd) == 0) {
+                      pid_t lp = fork();
+                      if (lp == 0) {
+                          close(pfd[0]);
+                          dup2(pfd[1], STDOUT_FILENO);
+                          dup2(pfd[1], STDERR_FILENO);
+                          if (pfd[1] > STDERR_FILENO) close(pfd[1]);
+                          signal(SIGHUP, SIG_IGN);
+                          execl("/system/bin/am", "am", "start", "-S", "-n",
+                                "me.weishu.kernelsu/me.weishu.kernelsu.ui.MainActivity",
+                                (char *)NULL);
+                          _exit(127);
+                      }
+                      if (lp > 0) {
+                          char sink[256];
+                          int st = 0;
+                          close(pfd[1]);
+                          while (read(pfd[0], sink, sizeof(sink)) > 0) {}
+                          close(pfd[0]);
+                          while (waitpid(lp, &st, 0) < 0 && errno == EINTR) {}
+                          if (WIFEXITED(st) && WEXITSTATUS(st) == 0)
+                              pr_success("[KSU] KernelSU Manager launched\n");
+                          else
+                              pr_warning("[KSU] failed to launch KernelSU Manager, please open it manually\n");
+                      }
+                  }
               }
           } else {
               pr_warning("[KSU] failed (status=0x%x)\n", cstatus);
