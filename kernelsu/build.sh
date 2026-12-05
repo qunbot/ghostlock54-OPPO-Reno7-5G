@@ -17,8 +17,9 @@ if [ ! -d "$TREE" ]; then
   echo "[!] kernel tree not found: $TREE (set KERNEL_DIR)" >&2
   exit 1
 fi
-# 版本可被 KSU54_KSU_VERSION / KSU_VERSION 覆盖，默认固定 32680
-KSU54_KSU_VERSION="${KSU54_KSU_VERSION:-${KSU_VERSION:-32680}}"
+# 版本优先级: 环境变量 > CI 传入 > kernelsu/KSU_VERSION 文件 > 兜底 32680
+KSU_VERSION_FILE="$SRC/KSU_VERSION"
+KSU54_KSU_VERSION="${KSU54_KSU_VERSION:-${KSU_VERSION:-$(cat "$KSU_VERSION_FILE" 2>/dev/null || echo 32680)}}"
 
 make -C "$TREE" M="$SRC/src/kernel" src="$SRC/src/kernel" \
   ARCH=arm64 CC=clang LD=ld.lld AR=llvm-ar NM=llvm-nm \

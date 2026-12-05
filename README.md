@@ -94,7 +94,7 @@ ghostlock54                               # 最终单文件
 make            # 默认 STRIP=1：内嵌前去掉 ko 的调试段（ko 约 325KB，二进制约 360KB）
 make STRIP=0    # 保留完整 ko（约 5.7MB，二进制约 5.8MB）
 make KO_SRC=/path/to/kernelsu.ko   # 不编模块，直接内嵌自定义 ko
-make KSU_VERSION=32715   # 指定模块版本号（需与 Manager 对齐；默认 32680）
+make KSU_VERSION=32715   # 指定模块版本号（需与 Manager 对齐；默认读 kernelsu/KSU_VERSION）
 make module     # 只编模块 -> kernelsu/src/kernel/kernelsu.ko
 make clean
 ```
