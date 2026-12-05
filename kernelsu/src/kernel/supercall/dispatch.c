@@ -6,6 +6,8 @@
 #include <linux/cred.h>
 #include <linux/slab.h>
 #include <linux/uaccess.h>
+#include <linux/string.h>
+#include "include/ksu54_syms.h"
 #include <linux/version.h>
 #include <linux/thread_info.h>
 #include "uapi/supercall.h"
@@ -100,6 +102,64 @@ static int do_get_info_legacy(void __user *arg)
     }
 
     return 0;
+}
+
+static int do_lookup_symbols(void __user *arg)
+{
+    struct ksu_lookup_symbols_cmd cmd;
+    __u64 *names = NULL, *addrs = NULL;
+    __u32 i, found = 0;
+    int ret = 0;
+
+    if (copy_from_user(&cmd, arg, sizeof(cmd)))
+        return -EFAULT;
+    if (cmd.flags || cmd.count == 0 || cmd.count > KSU_LOOKUP_SYMBOLS_MAX)
+        return -EINVAL;
+    if (!cmd.names || !cmd.addrs)
+        return -EINVAL;
+
+    names = kcalloc(cmd.count, sizeof(__u64), GFP_KERNEL);
+    addrs = kcalloc(cmd.count, sizeof(__u64), GFP_KERNEL);
+    if (!names || !addrs) {
+        ret = -ENOMEM;
+        goto out;
+    }
+    if (copy_from_user(names, (void __user *)cmd.names,
+                       cmd.count * sizeof(__u64))) {
+        ret = -EFAULT;
+        goto out;
+    }
+
+    for (i = 0; i < cmd.count; i++) {
+        char name[128];
+        char *cut;
+
+        if (copy_from_user(name, (void __user *)names[i], sizeof(name))) {
+            addrs[i] = 0;
+            continue;
+        }
+        name[sizeof(name) - 1] = '\0';
+        cut = strchr(name, '$');
+        if (!cut)
+            cut = strstr(name, ".llvm.");
+        if (cut)
+            *cut = '\0';
+        addrs[i] = name[0] ? ksu54_lookup_sym(name) : 0;
+        if (addrs[i])
+            found++;
+    }
+
+    if (copy_to_user((void __user *)cmd.addrs, addrs,
+                     cmd.count * sizeof(__u64))) {
+        ret = -EFAULT;
+        goto out;
+    }
+    ret = (int)found;
+
+out:
+    kfree(names);
+    kfree(addrs);
+    return ret;
 }
 
 static int do_report_event(void __user *arg)
@@ -858,6 +918,12 @@ static const struct ksu_ioctl_cmd_map ksu_ioctl_handlers[] = {
         .name = "GET_SULOG_FD",
         .handler = do_get_sulog_fd,
         .perm_check = only_root
+    },
+    {
+        .cmd = KSU_IOCTL_LOOKUP_SYMBOLS,
+        .name = "LOOKUP_SYMBOLS",
+        .handler = do_lookup_symbols,
+        .perm_check = allowed_for_su
     },
     { 
         .cmd = KSU_IOCTL_DISABLE_ESCAPE_TO_ROOT, 
