@@ -15,12 +15,14 @@
 #   kernelsu/src/kernel/kernelsu_ko.o         - blob object linked into the binary
 #
 #   make                 # build module + ghostlock54
+#   make KO_SRC=/path/to/kernelsu.ko   # embed a prebuilt custom ko (skip module build)
 #   make STRIP=0         # keep debug info in the embedded ko (bigger binary)
 #   make module          # build module only
 #   make clean
 
 KERNEL_DIR  ?= kernel
 MODULE_SH   := kernelsu/build.sh
+KO_SRC      ?=
 KO          := kernelsu/src/kernel/kernelsu.ko
 KO_STRIP    := kernelsu/src/kernel/kernelsu.stripped.ko
 KO_OBJ      := kernelsu/src/kernel/kernelsu_ko.o
@@ -35,14 +37,30 @@ STRIP       ?= 1
 
 .PHONY: all module clean
 
+ifeq ($(KO_SRC),)
 all: module $(BIN)
+else
+all: $(BIN)
+endif
 
 module:
+ifeq ($(KO_SRC),)
 	KERNEL_DIR=$(KERNEL_DIR) sh $(MODULE_SH)
 	@echo "[make] module -> $(KO)"
+else
+	@echo "[make] custom ko: $(KO_SRC) (module build skipped)"
+endif
 
 $(BIN): $(OBJS) module $(HDRS)
-	@if [ "$(STRIP)" = "1" ]; then \
+	@if [ -n "$(KO_SRC)" ]; then \
+	  test -f "$(KO_SRC)" || { echo "[make] custom ko not found: $(KO_SRC)"; exit 1; }; \
+	  if [ "$(STRIP)" = "1" ]; then \
+	    rm -f $(KO_STRIP); \
+	    llvm-strip --strip-debug -o $(KO_STRIP) "$(KO_SRC)"; \
+	  else \
+	    cp -f "$(KO_SRC)" $(KO_STRIP); \
+	  fi; \
+	elif [ "$(STRIP)" = "1" ]; then \
 	  rm -f $(KO_STRIP); \
 	  llvm-strip --strip-debug -o $(KO_STRIP) $(KO); \
 	else \
