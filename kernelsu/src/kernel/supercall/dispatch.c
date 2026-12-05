@@ -1,13 +1,11 @@
-#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 10, 0)
-#include <linux/sched/signal.h>
-#include <linux/sched/task.h>
-#endif
 #include <linux/capability.h>
 #include <linux/cred.h>
+#include <linux/kallsyms.h>
+#include <linux/mm.h>
+#include <linux/ratelimit.h>
+#include <linux/string.h>
 #include <linux/slab.h>
 #include <linux/uaccess.h>
-#include <linux/string.h>
-#include "include/ksu54_syms.h"
 #include <linux/version.h>
 #include <linux/thread_info.h>
 #include "uapi/supercall.h"
@@ -27,6 +25,8 @@
 #include "sulog/event.h"
 #include "sulog/fd.h"
 #include "supercall/supercall.h"
+#include "infra/symbol_resolver.h"
+#include "preinit/preinit.h"
 
 static int do_grant_root(void __user *arg)
 {
@@ -59,6 +59,10 @@ static int do_get_info(void __user *arg)
     }
     if (ksu_late_loaded) {
         cmd.flags |= KSU_GET_INFO_FLAG_LATE_LOAD;
+    }
+    // A late load never sees PID 1's selinux_setup, so preinit cannot run.
+    if (ksu_preinit_enabled_param() && !ksu_late_loaded) {
+        cmd.flags |= KSU_GET_INFO_FLAG_PREINIT;
     }
 #if KSU_IS_PR_BUILD
     cmd.flags |= KSU_GET_INFO_FLAG_PR_BUILD;
@@ -102,64 +106,6 @@ static int do_get_info_legacy(void __user *arg)
     }
 
     return 0;
-}
-
-static int do_lookup_symbols(void __user *arg)
-{
-    struct ksu_lookup_symbols_cmd cmd;
-    __u64 *names = NULL, *addrs = NULL;
-    __u32 i, found = 0;
-    int ret = 0;
-
-    if (copy_from_user(&cmd, arg, sizeof(cmd)))
-        return -EFAULT;
-    if (cmd.flags || cmd.count == 0 || cmd.count > KSU_LOOKUP_SYMBOLS_MAX)
-        return -EINVAL;
-    if (!cmd.names || !cmd.addrs)
-        return -EINVAL;
-
-    names = kcalloc(cmd.count, sizeof(__u64), GFP_KERNEL);
-    addrs = kcalloc(cmd.count, sizeof(__u64), GFP_KERNEL);
-    if (!names || !addrs) {
-        ret = -ENOMEM;
-        goto out;
-    }
-    if (copy_from_user(names, (void __user *)cmd.names,
-                       cmd.count * sizeof(__u64))) {
-        ret = -EFAULT;
-        goto out;
-    }
-
-    for (i = 0; i < cmd.count; i++) {
-        char name[128];
-        char *cut;
-
-        if (copy_from_user(name, (void __user *)names[i], sizeof(name))) {
-            addrs[i] = 0;
-            continue;
-        }
-        name[sizeof(name) - 1] = '\0';
-        cut = strchr(name, '$');
-        if (!cut)
-            cut = strstr(name, ".llvm.");
-        if (cut)
-            *cut = '\0';
-        addrs[i] = name[0] ? ksu54_lookup_sym(name) : 0;
-        if (addrs[i])
-            found++;
-    }
-
-    if (copy_to_user((void __user *)cmd.addrs, addrs,
-                     cmd.count * sizeof(__u64))) {
-        ret = -EFAULT;
-        goto out;
-    }
-    ret = (int)found;
-
-out:
-    kfree(names);
-    kfree(addrs);
-    return ret;
 }
 
 static int do_report_event(void __user *arg)
@@ -777,6 +723,85 @@ static int do_disable_escape_to_root(void __user *arg)
     return 0;
 }
 
+/*
+ * Resolve symbols of the running kernel image, exported or not, matching
+ * them like ksuinit's /proc/kallsyms walk. Userspace uses this to bind a
+ * module's undefined symbols before init_module, so the kernel never parses
+ * the module ELF itself.
+ */
+static int do_lookup_symbols(void __user *arg)
+{
+    struct ksu_lookup_symbols_cmd cmd;
+    const u64 __user *unames;
+    u64 __user *uaddrs;
+    char **names;
+    unsigned long *addrs;
+    int ret = 0;
+    u32 i;
+
+    if (copy_from_user(&cmd, arg, sizeof(cmd)))
+        return -EFAULT;
+
+    if (cmd.flags) {
+        pr_err("lookup_symbols: unsupported flags 0x%x\n", cmd.flags);
+        return -EINVAL;
+    }
+    if (!cmd.count || cmd.count > KSU_LOOKUP_SYMBOLS_MAX)
+        return -EINVAL;
+
+    names = kvcalloc(cmd.count, sizeof(*names), GFP_KERNEL);
+    addrs = kvcalloc(cmd.count, sizeof(*addrs), GFP_KERNEL);
+    if (!names || !addrs) {
+        ret = -ENOMEM;
+        goto out;
+    }
+
+    unames = (const u64 __user *)(uintptr_t)cmd.names;
+    uaddrs = (u64 __user *)(uintptr_t)cmd.addrs;
+    for (i = 0; i < cmd.count; i++) {
+        u64 uname;
+        char *name;
+
+        if (get_user(uname, unames + i)) {
+            ret = -EFAULT;
+            goto out;
+        }
+        name = strndup_user((const char __user *)(uintptr_t)uname, KSYM_NAME_LEN);
+        if (IS_ERR(name)) {
+            // An overlong name cannot be a kernel symbol: report it missing.
+            if (PTR_ERR(name) == -EINVAL)
+                continue;
+            ret = PTR_ERR(name);
+            goto out;
+        }
+        if (!*name) {
+            kfree(name);
+            continue;
+        }
+        names[i] = name;
+    }
+
+    ret = ksu_lookup_kernel_symbols((const char *const *)names, addrs, cmd.count);
+    if (ret < 0)
+        goto out;
+
+    for (i = 0; i < cmd.count; i++) {
+        if (put_user((u64)addrs[i], uaddrs + i)) {
+            ret = -EFAULT;
+            goto out;
+        }
+    }
+
+out:
+    if (names) {
+        for (i = 0; i < cmd.count; i++)
+            kfree(names[i]);
+    }
+    kvfree(names);
+    kvfree(addrs);
+    return ret;
+}
+
 // IOCTL handlers mapping table
 // clang-format off
 static const struct ksu_ioctl_cmd_map ksu_ioctl_handlers[] = {
@@ -920,17 +945,17 @@ static const struct ksu_ioctl_cmd_map ksu_ioctl_handlers[] = {
         .perm_check = only_root
     },
     {
+        .cmd = KSU_IOCTL_DISABLE_ESCAPE_TO_ROOT,
+        .name = "DISABLE_ESCAPE_TO_ROOT",
+        .handler = do_disable_escape_to_root,
+        .perm_check = only_root,
+        .allow_su_session = true
+    },
+    {
         .cmd = KSU_IOCTL_LOOKUP_SYMBOLS,
         .name = "LOOKUP_SYMBOLS",
         .handler = do_lookup_symbols,
-        .perm_check = allowed_for_su
-    },
-    { 
-        .cmd = KSU_IOCTL_DISABLE_ESCAPE_TO_ROOT, 
-        .name = "DISABLE_ESCAPE_TO_ROOT", 
-        .handler = do_disable_escape_to_root, 
-        .perm_check = only_root,
-        .allow_su_session = true
+        .perm_check = only_root
     },
     {
         .cmd = 0,
@@ -946,7 +971,7 @@ long ksu_supercall_handle_ioctl(const struct file *filp, unsigned int cmd, void 
     int i;
 
 #ifdef CONFIG_KSU_DEBUG
-    pr_info("ksu ioctl: cmd=0x%x from uid=%d\n", cmd, current_uid().val);
+    pr_info_ratelimited("ksu ioctl: cmd=0x%x from uid=%d\n", cmd, current_uid().val);
 #endif
 
     for (i = 0; ksu_ioctl_handlers[i].handler; i++) {
@@ -954,7 +979,7 @@ long ksu_supercall_handle_ioctl(const struct file *filp, unsigned int cmd, void 
             // Check permission first
             if (ksu_ioctl_handlers[i].perm_check && !ksu_ioctl_handlers[i].perm_check() &&
                 !(ksu_ioctl_handlers[i].allow_su_session && ksu_is_su_session_fd(filp))) {
-                pr_warn("ksu ioctl: permission denied for cmd=0x%x uid=%d\n", cmd, current_uid().val);
+                pr_warn_ratelimited("ksu ioctl: permission denied for cmd=0x%x uid=%d\n", cmd, current_uid().val);
                 return -EPERM;
             }
             // Execute handler
@@ -962,7 +987,7 @@ long ksu_supercall_handle_ioctl(const struct file *filp, unsigned int cmd, void 
         }
     }
 
-    pr_warn("ksu ioctl: unsupported command 0x%x\n", cmd);
+    pr_warn_ratelimited("ksu ioctl: unsupported command 0x%x\n", cmd);
     return -ENOTTY;
 }
 

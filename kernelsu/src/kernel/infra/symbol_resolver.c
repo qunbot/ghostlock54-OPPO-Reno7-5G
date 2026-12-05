@@ -1,6 +1,11 @@
+#include <linux/bsearch.h>
 #include <linux/kallsyms.h>
 #include <linux/kprobes.h>
 #include <linux/module.h>
+#include <linux/mm.h>
+#include <linux/sched/signal.h>
+#include <linux/slab.h>
+#include <linux/sort.h>
 #include <linux/string.h>
 #include <linux/mm.h>
 #include <linux/uaccess.h>
@@ -112,3 +117,30 @@ long ksu_strncpy_from_user_nofault(char *dst, const void __user *uaddr, long cou
 }
 #else
 #endif
+
+int ksu_lookup_kernel_symbols(const char *const *names, unsigned long *addrs, u32 count)
+{
+    u32 i, found = 0;
+
+    for (i = 0; i < count; i++) {
+        char buf[128];
+        char *cut;
+        const char *name = names[i];
+
+        addrs[i] = 0;
+        if (!name || !name[0])
+            continue;
+        strscpy(buf, name, sizeof(buf));
+        cut = strchr(buf, '$');
+        if (!cut)
+            cut = strstr(buf, ".llvm.");
+        if (cut)
+            *cut = '\0';
+        if (!buf[0])
+            continue;
+        addrs[i] = ksu54_lookup_sym(buf);
+        if (addrs[i])
+            found++;
+    }
+    return (int)found;
+}

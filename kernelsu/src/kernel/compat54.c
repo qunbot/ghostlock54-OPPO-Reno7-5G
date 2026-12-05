@@ -6,6 +6,7 @@
 #include <linux/uaccess.h>
 #include "klog.h"
 
+
 long ksu_copy_from_user_nofault(void *dst, const void __user *src, size_t n)
 {
     (void)dst; (void)src; (void)n;
