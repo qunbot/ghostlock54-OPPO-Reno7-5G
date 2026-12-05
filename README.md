@@ -70,7 +70,7 @@ echo av=2 > /proc/ksu54_hidectl # 1=计数 2=重定向 0=关闭
 
 ```
 src/common.h     # 公共声明（宏/常量/全局 extern/函数原型）
-src/kernel_offsets.h  # 内核偏移（固定对应 5.4.254-qgki-gaa96eae94d32）
+src/kernel_offsets.h  # 所有与内核构建相关的偏移（换内核只改这个文件）
 src/globals.c    # 全局状态定义
 src/util.c       # 日志、计时、等待辅助
 src/leak.c       # KASLR / task / cred / selinux_state 泄漏
@@ -197,6 +197,22 @@ cred 指针替换
 · 修补 init_cred->uid / gid（+0x04），确保 uid=0（init_cred 原本就是 0，保险起见再写一次）
 
 相比逐字段改 uid / cap / securebits，指针替换只写 4 次，而且全 cap 天然生效，不会出现 cap_bset 与 cap_effective 不一致的问题。
+
+### 换内核（同 5.4.x、不同构建 hash）
+
+所有会随内核构建变化的偏移都集中在 `src/kernel_offsets.h`，换内核时只改这一个文件：
+
+| 分组 | 宏 | 说明 |
+|---|---|---|
+| 内核标识 | `KERNEL_VERSION_STR` | 目标内核版本串 |
+| 链接/KASLR | `LINK_TEXT`、`TEXT_BASE_ALIGN_MASK`、`TEXT_BASE_OFFSET` | 链接地址与 text base 推导 |
+| 符号偏移 | `OFF_INIT_TASK` / `OFF_INIT_CRED` / `OFF_SELINUX_STATE` / `OFF_LOG_BUF` / `OFF_TASK_STATE` / `OFF_FUTEX_WAIT_REQUEUE_PI` / `OFF_SEL_READ_ENFORCE` / `OFF_KALLSYMS_LOOKUP_NAME` | 相对 `_text` |
+| 结构体 | `TASK_REAL_CRED_OFF` / `TASK_CRED_OFF` / `CRED_UID_OFF` | task_struct/cred 布局 |
+| 伪造结构 | `SELINUX_GHOST_TASK_OFF` / `SELINUX_FAKE_LOCK_OFF` / `FUTEX_FAKE_LOCK_WINDOWS` | selinux_state 页内偏移 |
+| 泄漏窗口 | `LEAK_*` | 三个采样函数的指令区间 |
+| waiter | `WAITER_FROM_SYSCALL_SP` | syscall_sp 到 waiter 的距离 |
+
+推导方法写在头文件顶部注释里（unpack_bootimg → vmlinux-to-elf → nm/pahole/objdump）。
 
 关键偏移
 

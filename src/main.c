@@ -118,9 +118,9 @@ int main(int argc, char **argv) {
   uint64_t data_delta = k_selinux_state - (runtime_text + OFF_SELINUX_STATE);
   k_init_task = runtime_text + OFF_INIT_TASK + data_delta;
   uint64_t log_start = runtime_text + OFF_LOG_BUF + data_delta;
-  k_write_value = (log_start + 0xffff) & ~UINT64_C(0xffff);
-  k_ghost_task = k_selinux_state + 0x20;
-  k_fake_lock = k_selinux_state + 0xa00;
+  k_write_value = (log_start + LOG_BUF_ALIGN_MASK) & ~LOG_BUF_ALIGN_MASK;
+  k_ghost_task = k_selinux_state + SELINUX_GHOST_TASK_OFF;
+  k_fake_lock = k_selinux_state + SELINUX_FAKE_LOCK_OFF;
 
   TIMER("Memory layout resolved");
   pr_info("text_base=0x%016llx slide=0x%016llx\n", (unsigned long long)runtime_text, (unsigned long long)slide);
@@ -333,13 +333,13 @@ int main(int argc, char **argv) {
   if (after == 0) pr_success("SELinux permissive verified\n");
 
   if (!g_permissive_only) {
-    if (!write_value(child_task + 0x808, k_init_cred)) { pr_error("child cred -> init_cred failed\n"); }
+    if (!write_value(child_task + TASK_CRED_OFF, k_init_cred)) { pr_error("child cred -> init_cred failed\n"); }
     pr_success("Child task->cred -> init_cred\n");
 
-    if (!write_value(child_task + 0x800, k_init_cred)) { pr_error("child real_cred -> init_cred failed\n"); }
+    if (!write_value(child_task + TASK_REAL_CRED_OFF, k_init_cred)) { pr_error("child real_cred -> init_cred failed\n"); }
     pr_success("Child task->real_cred -> init_cred\n");
 
-    if (!write_value(k_init_cred + 0x04, 0)) { pr_error("init_cred uid/gid repair failed\n"); }
+    if (!write_value(k_init_cred + CRED_UID_OFF, 0)) { pr_error("init_cred uid/gid repair failed\n"); }
     pr_success("init_cred uid/gid repaired to 0\n");
   }
 

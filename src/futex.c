@@ -102,7 +102,7 @@ void *thread_y(void *unused) {
   snprintf(status_path, sizeof(status_path), "/proc/self/task/%d/status", tid);
   k_y_task = leak_task_from_status(status_path, &y_cred);
   uint64_t syscall_sp = leak_syscall_sp();
-  k_waiter = syscall_sp ? syscall_sp - 0x1D8 : 0;
+  k_waiter = syscall_sp ? syscall_sp - WAITER_FROM_SYSCALL_SP : 0;
   (void)y_cred; (void)k_waiter;
   if (!k_y_task) { atomic_store(&y_task_ready, -1); return NULL; }
   atomic_store_explicit(&y_task_ready, 1, memory_order_release);
@@ -161,11 +161,7 @@ long trigger_pi(void) {
 }
 
 int write_value(uint64_t target, uint64_t value) {
-  static const unsigned windows[] = {
-  0xa80, 0xb00, 0xb80, 0xc00, 0xc80,
-  0xd00, 0xd80, 0xe00, 0xe80,
-  0xf00,
-};
+  static const unsigned windows[] = FUTEX_FAKE_LOCK_WINDOWS;
   if (fake_lock_index >= sizeof(windows) / sizeof(windows[0])) {
       pr_error("Out of fake lock windows! (Index %u)\n", fake_lock_index);
   }
