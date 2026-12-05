@@ -17,10 +17,13 @@ if [ ! -d "$TREE" ]; then
   echo "[!] kernel tree not found: $TREE (set KERNEL_DIR)" >&2
   exit 1
 fi
+# 版本可被 KSU54_KSU_VERSION / KSU_VERSION 覆盖，默认固定 32680
+KSU54_KSU_VERSION="${KSU54_KSU_VERSION:-${KSU_VERSION:-32680}}"
+
 make -C "$TREE" M="$SRC/src/kernel" src="$SRC/src/kernel" \
   ARCH=arm64 CC=clang LD=ld.lld AR=llvm-ar NM=llvm-nm \
   OBJCOPY=llvm-objcopy OBJDUMP=llvm-objdump STRIP=llvm-strip \
-  KSU54_KSU_VERSION=32680 \
+  KSU54_KSU_VERSION="$KSU54_KSU_VERSION" \
   KCFLAGS="-mstack-protector-guard=sysreg -mstack-protector-guard-reg=sp_el0 -mstack-protector-guard-offset=1624" \
   -k modules
 echo "built: $SRC/src/kernel/kernelsu.ko"

@@ -16,6 +16,7 @@
 #
 #   make                 # build module + ghostlock54
 #   make KO_SRC=/path/to/kernelsu.ko   # embed a prebuilt custom ko (skip module build)
+#   make KSU_VERSION=32715             # override KernelSU module version (default 32680)
 #   make STRIP=0         # keep debug info in the embedded ko (bigger binary)
 #   make module          # build module only
 #   make clean
@@ -34,6 +35,7 @@ HDRS        := $(wildcard $(SRC_DIR)/*.h)
 CC          ?= clang
 CFLAGS      ?= -O2 -pthread
 STRIP       ?= 1
+KSU_VERSION ?=
 
 .PHONY: all module clean
 
@@ -45,7 +47,7 @@ endif
 
 module:
 ifeq ($(KO_SRC),)
-	KERNEL_DIR=$(KERNEL_DIR) sh $(MODULE_SH)
+	KERNEL_DIR=$(KERNEL_DIR) KSU54_KSU_VERSION="$(KSU_VERSION)" sh $(MODULE_SH)
 	@echo "[make] module -> $(KO)"
 else
 	@echo "[make] custom ko: $(KO_SRC) (module build skipped)"
