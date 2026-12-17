@@ -162,6 +162,13 @@ int main(int argc, char **argv) {
   if (atomic_load(&y_done) < 0) {
     pr_error("sigreturn stamp failed\n");
   }
+  if (atomic_load(&y_unlock_rc) != 0) {
+    pr_warning("Thread Y UNLOCK_PI(pi2) returned %d (expected 0)\n",
+               atomic_load(&y_unlock_rc));
+  }
+  if (!atomic_load_explicit(&x_done, memory_order_acquire)) {
+    pr_warning("Thread X handoff not confirmed (x_done not set)\n");
+  }
   TIMER("Deadlock detected, waiter armed");
 
   if (trigger_pi() != 0) { pr_error("settle trigger failed\n"); }

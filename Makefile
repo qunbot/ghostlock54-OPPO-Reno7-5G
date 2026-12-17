@@ -8,22 +8,33 @@
 #   src/futex.c         - futex PI primitive + threads + write_value
 #   src/ksu.c           - embedded kernelsu.ko / kernelsu.sh release
 #   src/main.c          - CLI + exploit orchestration
+#   src/kernel_offsets.h - selects device/kernel offsets (DEVICE=reno7|spacewar)
 #
 # Artifacts (no build/ dir):
 #   kernelsu/src/kernel/kernelsu.ko           - module build output (with debug info)
 #   kernelsu/src/kernel/kernelsu.stripped.ko  - stripped copy embedded into ghostlock54
 #   kernelsu/src/kernel/kernelsu_ko.o         - blob object linked into the binary
 #
-#   make                 # build module + ghostlock54
+#   make                 # build module + ghostlock54 (Reno7 default)
+#   make DEVICE=spacewar # Spacewar offsets (5.4.289 / Nothing Phone 1)
+#   make EMBED_STUB=1    # userspace-only binary (placeholder ko, for -s/--leak-only)
 #   make KO_SRC=/path/to/kernelsu.ko   # embed a prebuilt custom ko (skip module build)
 #   make KSU_VERSION=32715             # override KernelSU module version (default 32680)
 #   make STRIP=0         # keep debug info in the embedded ko (bigger binary)
 #   make module          # build module only
 #   make clean
 
+DEVICE      ?= reno7
+ifeq ($(DEVICE),spacewar)
+CPPFLAGS    += -DDEVICE_SPACEWAR
+else ifneq ($(DEVICE),reno7)
+$(error unsupported DEVICE '$(DEVICE)' (expected reno7 or spacewar))
+endif
+
 KERNEL_DIR  ?= kernel
 MODULE_SH   := kernelsu/build.sh
 KO_SRC      ?=
+EMBED_STUB  ?= 0
 KO          := kernelsu/src/kernel/kernelsu.ko
 KO_STRIP    := kernelsu/src/kernel/kernelsu.stripped.ko
 KO_OBJ      := kernelsu/src/kernel/kernelsu_ko.o
@@ -35,18 +46,24 @@ HDRS        := $(wildcard $(SRC_DIR)/*.h)
 CC          ?= clang
 CFLAGS      ?= -O2 -pthread
 STRIP       ?= 1
+STRIP_BIN   ?= llvm-strip
+OBJCOPY     ?= llvm-objcopy
 KSU_VERSION ?=
 
 .PHONY: all module clean
 
-ifeq ($(KO_SRC),)
+ifeq ($(EMBED_STUB),1)
+all: $(BIN)
+else ifeq ($(KO_SRC),)
 all: module $(BIN)
 else
 all: $(BIN)
 endif
 
 module:
-ifeq ($(KO_SRC),)
+ifeq ($(EMBED_STUB),1)
+	@echo "[make] EMBED_STUB=1: skipping module build"
+else ifeq ($(KO_SRC),)
 	KERNEL_DIR=$(KERNEL_DIR) KSU54_KSU_VERSION="$(KSU_VERSION)" sh $(MODULE_SH)
 	@echo "[make] module -> $(KO)"
 else
@@ -54,22 +71,24 @@ else
 endif
 
 $(BIN): $(OBJS) module $(HDRS)
-	@if [ -n "$(KO_SRC)" ]; then \
+	@if [ "$(EMBED_STUB)" = "1" ]; then \
+	  printf 'GHOSTLOCK54-STUB-NO-KERNELSU' > $(KO_STRIP); \
+	elif [ -n "$(KO_SRC)" ]; then \
 	  test -f "$(KO_SRC)" || { echo "[make] custom ko not found: $(KO_SRC)"; exit 1; }; \
 	  if [ "$(STRIP)" = "1" ]; then \
 	    rm -f $(KO_STRIP); \
-	    llvm-strip --strip-debug -o $(KO_STRIP) "$(KO_SRC)"; \
+	    $(STRIP_BIN) --strip-debug -o $(KO_STRIP) "$(KO_SRC)"; \
 	  else \
 	    cp -f "$(KO_SRC)" $(KO_STRIP); \
 	  fi; \
 	elif [ "$(STRIP)" = "1" ]; then \
 	  rm -f $(KO_STRIP); \
-	  llvm-strip --strip-debug -o $(KO_STRIP) $(KO); \
+	  $(STRIP_BIN) --strip-debug -o $(KO_STRIP) $(KO); \
 	else \
 	  ln -sfn $(CURDIR)/$(KO) $(KO_STRIP); \
 	fi
 	@echo "[make] embedded ko: $$(stat -Lc %s $(KO_STRIP)) bytes"
-	( cd $(dir $(KO_STRIP)) && llvm-objcopy -I binary -O elf64-littleaarch64 -B aarch64 \
+	( cd $(dir $(KO_STRIP)) && $(OBJCOPY) -I binary -O elf64-littleaarch64 -B aarch64 \
 	  --redefine-sym _binary_kernelsu_stripped_ko_start=_binary_kernelsu_ko_start \
 	  --redefine-sym _binary_kernelsu_stripped_ko_end=_binary_kernelsu_ko_end \
 	  --redefine-sym _binary_kernelsu_stripped_ko_size=_binary_kernelsu_ko_size \
