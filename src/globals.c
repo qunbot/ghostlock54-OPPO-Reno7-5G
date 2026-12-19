@@ -21,7 +21,7 @@ atomic_uintptr_t stamp_parent, stamp_value, stamp_lock;
 atomic_int stamp_done, stamp_status;
 int pi1, pi2, cond;
 atomic_int y_locked_l2, x_locked_l1, y_parking, x_blocking;
-atomic_int y_done, y_cleanup, x_done, y_tid;
+atomic_int y_done, y_cleanup, x_done, y_tid, y_unlock_rc;
 atomic_int y_task_ready;
 atomic_int respray_ready, respray_done;
 atomic_uintptr_t respray_parent, respray_value, respray_lock;

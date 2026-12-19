@@ -4,6 +4,18 @@ GhostLock54 for OPPO Reno7 5G
 
 目标内核：5.4.254-qgki-gaa96eae94d32，Android 13。
 
+
+设备支持
+
+默认目标是 OPPO Reno7 5G（`DEVICE=reno7`）。Nothing Phone (1) / Spacewar
+（A063，Android 15，内核 `5.4.289-qgki-g49c0dcb3dc63`）通过 `DEVICE=spacewar`
+选择，偏移在 `src/kernel_offsets_spacewar.h`，编译与验证说明见 [SPACEWAR.md](SPACEWAR.md)。
+
+```sh
+make DEVICE=spacewar EMBED_STUB=1                    # 仅 userspace / -s / leak 模式
+make DEVICE=spacewar KO_SRC=/path/to/kernelsu.ko     # 内嵌 Spacewar 对应的 KernelSU 模块
+```
+
 本程序通过 futex PI 越界写获得内核任意写原语，把目标进程的 cred 指针整体替换为 init_cred，并清掉 seccomp，达到：
 
 · 真实 uid=0 / gid=0 / euid=0 / egid=0
