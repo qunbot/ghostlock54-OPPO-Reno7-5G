@@ -58,10 +58,10 @@ void sigusr2(int sig, siginfo_t *info, void *opaque) {
   unsigned char *start = uc->uc_mcontext.__reserved;
   struct k_fpsimd_context *fp = find_fpsimd(start, start +
                                              sizeof(uc->uc_mcontext.__reserved));
-  if (!fp || (size_t)0x108 + 0x50 > sizeof(fp->vregs)) {
+  if (!fp || (size_t)SIGRETURN_STAMP_OFF + 0x50 > sizeof(fp->vregs)) {
     atomic_store(&stamp_status, -1); atomic_store(&stamp_done, 1); return;
   }
-  uint64_t *w = (uint64_t *)(void *)(fp->vregs + 0x108);
+  uint64_t *w = (uint64_t *)(void *)(fp->vregs + SIGRETURN_STAMP_OFF);
   memset(w, 0, 0x50);
   w[0] = atomic_load(&stamp_parent);
   w[1] = atomic_load(&stamp_value);
@@ -115,6 +115,18 @@ void *thread_y(void *unused) {
 
   pr_info("Thread Y: waiting requeue on cond futex...\n");
   (void)raw_futex(&cond, WAIT_REQUEUE_PI_PRIVATE, 0, 0, &pi1, 0);
+
+  /* The CMP_REQUEUE_PI deadlock rollback dequeued Y's waiter from pi1 and
+   * left Y->pi_blocked_on dangling, but pi2 is still owned by Y and X is
+   * still sleeping on it.  If X ever wakes up in futex_lock_pi() (e.g. on
+   * a signal), its cleanup calls remove_waiter(pi2, X_waiter), which then
+   * walks Y's forged/stale waiter in rt_mutex_adjust_prio_chain() and can
+   * hit the rt_mutex_top_waiter() BUG_ON once the stale waiter has been
+   * re-stamped with a different fake lock.  Hand pi2 to X now and let X
+   * finish its LOCK_PI(pi2) cleanly (no cleanup path) before we arm the
+   * stale waiter. */
+  atomic_store(&y_unlock_rc, (int)raw_futex(&pi2, UNLOCK_PI_PRIVATE, 0, 0, NULL, 0));
+  (void)wait_atomic_ms(&x_done, 3000);
 
   pr_info("Thread Y: stamping waiter into kernel stack...\n");
   int stamped = stamp_waiter(0, 0, k_fake_lock);

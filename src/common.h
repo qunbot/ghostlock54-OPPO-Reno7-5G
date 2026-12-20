@@ -98,7 +98,7 @@ extern atomic_uintptr_t stamp_parent, stamp_value, stamp_lock;
 extern atomic_int stamp_done, stamp_status;
 extern int pi1, pi2, cond;
 extern atomic_int y_locked_l2, x_locked_l1, y_parking, x_blocking;
-extern atomic_int y_done, y_cleanup, x_done, y_tid;
+extern atomic_int y_done, y_cleanup, x_done, y_tid, y_unlock_rc;
 extern atomic_int y_task_ready;
 extern atomic_int respray_ready, respray_done;
 extern atomic_uintptr_t respray_parent, respray_value, respray_lock;
